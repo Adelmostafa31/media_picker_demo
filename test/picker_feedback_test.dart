@@ -53,15 +53,15 @@ void main() {
     final tiles = find.byType(PickerAssetThumbnail);
     await tester.tap(tiles.at(0));
     await tester.pump();
-    expect(find.text('You can select up to 1 items'), findsNothing);
+    expect(find.text('You can select only 1 item'), findsNothing);
 
     await tester.tap(tiles.at(1));
     await tester.pump();
-    expect(find.text('You can select up to 1 items'), findsOneWidget);
+    expect(find.text('You can select only 1 item'), findsOneWidget);
 
     await tester.pump(const Duration(seconds: 3));
     await tester.pumpAndSettle();
-    expect(find.text('You can select up to 1 items'), findsNothing);
+    expect(find.text('You can select only 1 item'), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('the notice text is configurable and can be turned off', (

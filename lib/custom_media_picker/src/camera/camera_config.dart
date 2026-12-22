@@ -277,7 +277,9 @@ class CameraConfig {
 
   String selectionLimitText() =>
       selectionLimitMessage?.call(maxSelection) ??
-      'You can select up to $maxSelection items';
+      (maxSelection == 1
+          ? 'You can select only 1 item'
+          : 'You can select up to $maxSelection items');
 
   /// [modes], or photo only when it is empty.
   List<CaptureMode> get effectiveModes =>

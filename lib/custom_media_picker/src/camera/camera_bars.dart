@@ -48,7 +48,8 @@ class DefaultCameraTopBar extends StatelessWidget {
           const Spacer(),
           if (showTimer && !controls.isRecording)
             TextButton.icon(
-              onPressed: controls.cycleTimer,
+              // Locked during a countdown: the running capture keeps its timer.
+              onPressed: controls.isBusy ? null : controls.cycleTimer,
               style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
               icon: Icon(
                 Icons.timer_outlined,
@@ -101,6 +102,9 @@ class DefaultRecordingIndicator extends StatelessWidget {
             const SizedBox(width: 6),
             Text(
               text,
+              // "elapsed / max" is numbers: in RTL the bidi algorithm would
+              // swap them ("00:15 / 00:01").
+              textDirection: TextDirection.ltr,
               style: TextStyle(
                 color: c.text,
                 fontFeatures: const [FontFeature.tabularFigures()],
@@ -134,7 +138,9 @@ class DefaultCameraModeSwitcher extends StatelessWidget {
               selected: controls.mode == m,
               button: true,
               child: TextButton(
-                onPressed: controls.isRecording
+                // Locked during a countdown too, or the shutter would say
+                // VIDEO while a photo is taken.
+                onPressed: controls.isRecording || controls.isBusy
                     ? null
                     : () => controls.setMode(m),
                 child: Text(

@@ -34,6 +34,43 @@ class DefaultCameraPermissionView extends StatelessWidget {
   }
 }
 
+/// Spinner shown while the camera opens, with a close button so a camera
+/// that never answers can't trap the user.
+class CameraLoadingView extends StatelessWidget {
+  final CameraConfig config;
+  final VoidCallback onClose;
+
+  const CameraLoadingView({
+    super.key,
+    required this.config,
+    required this.onClose,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = config.colors;
+    return ColoredBox(
+      color: c.background,
+      child: SafeArea(
+        child: Stack(
+          children: [
+            Center(child: CircularProgressIndicator(color: c.accent)),
+            PositionedDirectional(
+              top: 4,
+              start: 4,
+              child: IconButton(
+                tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                onPressed: onClose,
+                icon: Icon(Icons.close, color: c.icon),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Centered icon + text (+ optional button) with a close button; used for
 /// permission, no-camera and error states.
 class CameraMessageView extends StatelessWidget {

@@ -45,7 +45,8 @@ class _CameraDemoSectionState extends State<CameraDemoSection> {
       config: CameraConfig(
         maxSelection: widget.maxSelection,
         selectedCount: widget.pickedCount + widget.captures.length,
-        selectionLimitMessage: (max) => 'Max $max items — remove one first',
+        selectionLimitMessage: (max) =>
+            'Max $max ${max == 1 ? 'item' : 'items'} — remove one first',
         maxVideoDuration: _limit15s ? const Duration(seconds: 15) : null,
         saveToGallery: _saveToGallery,
         galleryAlbum: _saveToGallery ? 'Custom Media Picker' : null,

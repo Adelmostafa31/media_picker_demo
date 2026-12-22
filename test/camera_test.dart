@@ -17,6 +17,13 @@ class FakeCamera extends CameraPlatform with MockPlatformInterfaceMixin {
 
   bool denyCamera;
   bool denyAudio;
+
+  /// CameraX: releasing a camera that never initialized throws.
+  bool disposeThrows = false;
+
+  /// When set, stopVideoRecording waits for it (null = answer at once).
+  Completer<void>? stopGate;
+  final events = <String>[];
   final created = <MediaSettings>[];
   final opened = <CameraLensDirection>[];
   FlashMode? flash;
@@ -42,8 +49,17 @@ class FakeCamera extends CameraPlatform with MockPlatformInterfaceMixin {
     ),
   ];
 
+  /// When set, availableCameras waits for it (camera that never answers).
+  Completer<void>? camerasGate;
+
+  /// Thrown from createCameraWithSettings when set (non-camera errors).
+  Object? createError;
+
   @override
-  Future<List<CameraDescription>> availableCameras() async => cams;
+  Future<List<CameraDescription>> availableCameras() async {
+    await camerasGate?.future;
+    return cams;
+  }
 
   @override
   Future<int> createCameraWithSettings(
@@ -56,6 +72,7 @@ class FakeCamera extends CameraPlatform with MockPlatformInterfaceMixin {
       throw CameraException('AudioAccessDenied', 'no mic');
     }
     if (denyCamera) throw CameraException('CameraAccessDenied', 'no');
+    if (createError case final e?) throw e;
     return ++_nextId;
   }
 
@@ -90,7 +107,16 @@ class FakeCamera extends CameraPlatform with MockPlatformInterfaceMixin {
   @override
   Widget buildPreview(int cameraId) => const ColoredBox(color: Colors.blue);
   @override
-  Future<void> dispose(int cameraId) async {}
+  Future<void> dispose(int cameraId) async {
+    events.add('dispose');
+    if (disposeThrows) {
+      throw PlatformException(
+        code: 'IllegalStateException',
+        message: 'releaseFlutterSurfaceTexture() cannot be called',
+      );
+    }
+  }
+
   @override
   Future<double> getMinZoomLevel(int cameraId) async => 1;
   @override
@@ -124,6 +150,9 @@ class FakeCamera extends CameraPlatform with MockPlatformInterfaceMixin {
   Future<void> startVideoCapturing(VideoCaptureOptions options) async {}
   @override
   Future<XFile> stopVideoRecording(int cameraId) async {
+    events.add('stop');
+    await stopGate?.future;
+    events.add('stopped');
     final f = File('${dir.path}/v${DateTime.now().microsecondsSinceEpoch}.mp4')
       ..writeAsBytesSync([4, 5, 6]);
     return XFile(f.path);
@@ -163,10 +192,14 @@ const _channel = MethodChannel('custom_media_picker');
 Future<Future<CapturedMedia?>> openCamera(
   WidgetTester tester, [
   CameraConfig config = const CameraConfig(),
+  TextDirection direction = TextDirection.ltr,
+  bool waitForCamera = true,
 ]) async {
   late Future<CapturedMedia?> result;
   await tester.pumpWidget(
     MaterialApp(
+      builder: (context, child) =>
+          Directionality(textDirection: direction, child: child!),
       home: Builder(
         builder: (context) => TextButton(
           onPressed: () =>
@@ -177,7 +210,13 @@ Future<Future<CapturedMedia?>> openCamera(
     ),
   );
   await tester.tap(find.text('open'));
-  await tester.pumpAndSettle();
+  if (waitForCamera) {
+    await tester.pumpAndSettle();
+  } else {
+    // The opening spinner never settles.
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+  }
   return result;
 }
 
@@ -190,6 +229,7 @@ void main() {
   });
   tearDown(() {
     CameraSession.newStopwatch = Stopwatch.new;
+    CameraSession.stopTimeout = const Duration(seconds: 5);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_channel, null);
   });
@@ -517,7 +557,7 @@ void main() {
       await tester.tap(find.byType(DefaultShutterButton));
       await tester.pump();
       await tester.pump();
-      expect(find.text('You can select up to 1 items'), findsOneWidget);
+      expect(find.text('You can select only 1 item'), findsOneWidget);
       expect(find.byType(DefaultShutterButton), findsOneWidget);
       await tester.pump(const Duration(milliseconds: 100));
       expect(cam.dir.listSync(), isEmpty);
@@ -578,6 +618,222 @@ void main() {
           selectedCount: 2,
         ).isAtSelectionLimit,
         isFalse,
+      );
+    });
+  });
+
+  // Regressions from the manual QA run of 2026-12-22 (qa/manual/defects.md).
+  group('QA regressions', () {
+    Future<void> lifecycle(
+      WidgetTester tester,
+      List<AppLifecycleState> states,
+    ) async {
+      for (final s in states) {
+        tester.binding.handleAppLifecycleStateChanged(s);
+        await tester.pump();
+      }
+    }
+
+    const toBackground = [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ];
+    const toForeground = [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ];
+
+    testWidgets('BUG-001: mic denied + dispose throws still opens camera', (
+      tester,
+    ) async {
+      cam
+        ..denyAudio = true
+        ..disposeThrows = true;
+      await openCamera(tester);
+      expect(tester.takeException(), isNull);
+      expect(find.byType(DefaultShutterButton), findsOneWidget);
+      expect(cam.created.last.enableAudio, isFalse);
+    });
+
+    testWidgets('BUG-001: a non-camera error shows the error view', (
+      tester,
+    ) async {
+      Object? reported;
+      cam.createError = StateError('boom');
+      await openCamera(tester, CameraConfig(onError: (e) => reported = e));
+      expect(tester.takeException(), isNull);
+      expect(find.text("The camera couldn't start"), findsOneWidget);
+      expect(reported, isA<StateError>());
+    });
+
+    testWidgets('BUG-001: the opening spinner has a close button', (
+      tester,
+    ) async {
+      cam.camerasGate = Completer<void>();
+      final result = await openCamera(
+        tester,
+        const CameraConfig(),
+        TextDirection.ltr,
+        false,
+      );
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(await result, isNull);
+      cam.camerasGate!.complete();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('BUG-003: background while recording keeps the clip', (
+      tester,
+    ) async {
+      final result = await openCamera(
+        tester,
+        const CameraConfig(initialMode: CaptureMode.video),
+      );
+      await tester.tap(find.byType(DefaultShutterButton));
+      await tester.pump();
+      cam.stopGate = Completer<void>();
+      await lifecycle(tester, toBackground);
+      // Second pause (paused after inactive) must not release mid-stop.
+      expect(cam.events, ['stop']);
+      cam.stopGate!.complete();
+      await tester.pump();
+      expect(cam.events, ['stop', 'stopped', 'dispose']);
+      await lifecycle(tester, toForeground);
+      await settle(tester);
+      expect(find.text('Retake'), findsOneWidget);
+      await tester.tap(find.text('Use'));
+      await settle(tester);
+      expect((await result)!.isVideo, isTrue);
+    });
+
+    testWidgets('BUG-003: back before a failed stop ends reopens camera', (
+      tester,
+    ) async {
+      Object? reported;
+      await openCamera(
+        tester,
+        CameraConfig(
+          initialMode: CaptureMode.video,
+          onError: (e) => reported = e,
+        ),
+      );
+      await tester.tap(find.byType(DefaultShutterButton));
+      await tester.pump();
+      cam.stopGate = Completer<void>();
+      await lifecycle(tester, toBackground);
+      await lifecycle(tester, toForeground);
+      cam.stopGate!.completeError(CameraException('stop', 'failed'));
+      await settle(tester);
+      expect(reported, isA<CameraException>());
+      expect(find.byType(DefaultShutterButton), findsOneWidget);
+    });
+
+    testWidgets('BUG-003: a stop that never answers frees the shutter', (
+      tester,
+    ) async {
+      Object? reported;
+      CameraSession.stopTimeout = const Duration(seconds: 1);
+      await openCamera(
+        tester,
+        CameraConfig(
+          initialMode: CaptureMode.video,
+          onError: (e) => reported = e,
+        ),
+      );
+      await tester.tap(find.byType(DefaultShutterButton));
+      await tester.pump();
+      cam.stopGate = Completer<void>();
+      await tester.tap(find.byType(DefaultShutterButton));
+      await tester.pump(const Duration(seconds: 2));
+      expect(reported, isA<TimeoutException>());
+      cam.stopGate = null;
+      await tester.tap(find.byType(DefaultShutterButton));
+      await tester.pump();
+      expect(find.byType(DefaultRecordingIndicator), findsOneWidget);
+      await tester.tap(find.byType(DefaultShutterButton));
+      await settle(tester);
+      expect(find.text('Retake'), findsOneWidget);
+    });
+
+    testWidgets('BUG-002: system Back on review deletes the capture', (
+      tester,
+    ) async {
+      final result = await openCamera(tester);
+      await tester.tap(find.byType(DefaultShutterButton));
+      await tester.pumpAndSettle();
+      final shot = cam.dir.listSync().single;
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(await result, isNull);
+      expect(shot.existsSync(), isFalse);
+    });
+
+    testWidgets('BUG-002: Use keeps the file', (tester) async {
+      final result = await openCamera(tester);
+      await tester.tap(find.byType(DefaultShutterButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Use'));
+      await tester.pumpAndSettle();
+      expect(File((await result)!.path).existsSync(), isTrue);
+    });
+
+    testWidgets('BUG-004: mode and timer are locked during the countdown', (
+      tester,
+    ) async {
+      await openCamera(tester);
+      await tester.tap(find.byIcon(Icons.timer_outlined));
+      await tester.pump();
+      await tester.tap(find.byType(DefaultShutterButton));
+      await tester.pump();
+      expect(find.text('3'), findsOneWidget);
+      await tester.tap(find.text('VIDEO'));
+      await tester.tap(find.byIcon(Icons.timer_outlined));
+      await tester.pump();
+      expect(find.text('3s'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(cam.dir.listSync().single.path, endsWith('.jpg'));
+    });
+
+    testWidgets('BUG-005: recording time stays "elapsed / max" in RTL', (
+      tester,
+    ) async {
+      await openCamera(
+        tester,
+        const CameraConfig(
+          initialMode: CaptureMode.video,
+          maxVideoDuration: Duration(seconds: 15),
+        ),
+        TextDirection.rtl,
+      );
+      await tester.tap(find.byType(DefaultShutterButton));
+      await tester.pump();
+      FakeStopwatch.now = const Duration(seconds: 1);
+      await tester.pump(const Duration(milliseconds: 250));
+      final text = tester.widget<Text>(find.text('00:01 / 00:15'));
+      expect(text.textDirection, TextDirection.ltr);
+      await tester.tap(find.byType(DefaultShutterButton));
+      await settle(tester);
+    });
+
+    test('BUG-006: limit text uses the singular for 1', () {
+      expect(
+        const CameraConfig(maxSelection: 1).selectionLimitText(),
+        'You can select only 1 item',
+      );
+      expect(
+        const MediaPickerConfig(maxSelection: 1).selectionLimitText(),
+        'You can select only 1 item',
+      );
+      expect(
+        const CameraConfig(maxSelection: 3).selectionLimitText(),
+        'You can select up to 3 items',
       );
     });
   });
