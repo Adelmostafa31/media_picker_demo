@@ -269,8 +269,19 @@ class MediaPickerConfig {
   /// Assets already selected when the picker opens.
   final List<PickedMediaAsset>? initialSelection;
 
-  /// 0 = unlimited.
+  /// Total number of items the user may end up with, counting
+  /// [externalSelectedCount]. 0 = unlimited.
   final int maxSelection;
+
+  /// Items the user already holds outside this picker (e.g. photos taken
+  /// with `CustomMediaPicker.capture`). They count toward [maxSelection]:
+  /// with max 2 and 1 external item, only 1 more can be picked here.
+  final int externalSelectedCount;
+
+  /// How many items this picker may still add (null = unlimited).
+  int? get remainingSelection => maxSelection <= 0
+      ? null
+      : (maxSelection - externalSelectedCount).clamp(0, maxSelection);
 
   /// Assets fetched per page (infinite scroll).
   final int pageSize;
@@ -295,6 +306,19 @@ class MediaPickerConfig {
   final String emptyText;
   final TextStyle? emptyTextStyle;
 
+  /// Shown instead of [emptyText] when loading the gallery failed.
+  final String errorText;
+
+  /// Label of the retry button under [errorText].
+  final String retryLabel;
+
+  /// List-layout title fallback when the OS reports no file name.
+  final String photoLabel;
+  final String videoLabel;
+
+  /// Album name fallback when the OS reports none.
+  final String unknownAlbumLabel;
+
   /// Base label for the confirm button when nothing is selected.
   final String confirmLabel;
 
@@ -310,6 +334,21 @@ class MediaPickerConfig {
   // ---- Colors ----
   final MediaPickerColors colors;
 
+  /// Shows a short notice inside the picker when the user tries to select
+  /// more than [maxSelection]. An app's own SnackBar can't do this: it is
+  /// drawn under the picker's modal route.
+  final bool showSelectionLimitMessage;
+
+  /// Text of that notice; receives [maxSelection].
+  /// Defaults to "You can select up to N items".
+  final String Function(int max)? selectionLimitMessage;
+
+  /// Replaces the default notice with your own widget (in the picker and in
+  /// the preview). Receives [maxSelection]. It is shown for two seconds above
+  /// the confirm button; [selectionLimitMessage] is ignored when set.
+  final Widget Function(BuildContext context, int max)?
+  selectionLimitNoticeBuilder;
+
   // ---- Callbacks ----
   final VoidCallback? onSelectionLimitReached;
   final VoidCallback? onPermissionDenied;
@@ -317,6 +356,11 @@ class MediaPickerConfig {
   /// Called after the picker closes with a confirmed selection. Use this to
   /// refocus your text input so the keyboard comes back up.
   final VoidCallback? onFocused;
+
+  /// Called on confirm (with [resolvePathsOnConfirm]) for selected assets
+  /// whose file could not be resolved — e.g. an iCloud download failed or the
+  /// asset was deleted. Those assets are left out of the returned list.
+  final void Function(List<PickedMediaAsset> unavailable)? onAssetsUnavailable;
 
   const MediaPickerConfig({
     this.layoutStyle = LayoutStyle.sheet,
@@ -352,6 +396,7 @@ class MediaPickerConfig {
     this.mediaFilter = MediaFilter.all,
     this.initialSelection,
     this.maxSelection = 0,
+    this.externalSelectedCount = 0,
     this.pageSize = 60,
     this.thumbnailSize = 256,
     this.enablePreview = true,
@@ -364,16 +409,41 @@ class MediaPickerConfig {
     this.confirmTextStyle,
     this.emptyText = 'No media found',
     this.emptyTextStyle,
+    this.errorText = "Couldn't load your media",
+    this.retryLabel = 'Retry',
+    this.photoLabel = 'Photo',
+    this.videoLabel = 'Video',
+    this.unknownAlbumLabel = 'Unknown',
     this.confirmLabel = 'Confirm',
     this.confirmLabelBuilder,
     this.selectionBadgeSize = 22,
     this.confirmButtonHeight = 48,
     this.confirmButtonRadius = 12,
     this.colors = const MediaPickerColors(),
+    this.showSelectionLimitMessage = true,
+    this.selectionLimitMessage,
+    this.selectionLimitNoticeBuilder,
     this.onSelectionLimitReached,
     this.onPermissionDenied,
     this.onFocused,
-  });
+    this.onAssetsUnavailable,
+  }) : assert(
+         0 < sheetMinHeight &&
+             sheetMinHeight <= sheetInitialHeight &&
+             sheetInitialHeight <= sheetMaxHeight &&
+             sheetMaxHeight <= 1,
+         'Sheet heights must satisfy 0 < min <= initial <= max <= 1',
+       ),
+       assert(gridCrossAxisCount > 0, 'gridCrossAxisCount must be > 0'),
+       assert(pageSize > 0, 'pageSize must be > 0'),
+       assert(maxSelection >= 0, 'maxSelection must be >= 0 (0 = unlimited)'),
+       assert(externalSelectedCount >= 0, 'externalSelectedCount must be >= 0'),
+       assert(thumbnailSize > 0, 'thumbnailSize must be > 0');
+
+  /// The selection-limit notice text for this config.
+  String selectionLimitText() =>
+      selectionLimitMessage?.call(maxSelection) ??
+      'You can select up to $maxSelection items';
 
   MediaPickerConfig copyWith({
     LayoutStyle? layoutStyle,
@@ -409,6 +479,7 @@ class MediaPickerConfig {
     MediaFilter? mediaFilter,
     List<PickedMediaAsset>? initialSelection,
     int? maxSelection,
+    int? externalSelectedCount,
     int? pageSize,
     int? thumbnailSize,
     bool? enablePreview,
@@ -421,15 +492,24 @@ class MediaPickerConfig {
     TextStyle? confirmTextStyle,
     String? emptyText,
     TextStyle? emptyTextStyle,
+    String? errorText,
+    String? retryLabel,
+    String? photoLabel,
+    String? videoLabel,
+    String? unknownAlbumLabel,
     String? confirmLabel,
     String Function(int)? confirmLabelBuilder,
     double? selectionBadgeSize,
     double? confirmButtonHeight,
     double? confirmButtonRadius,
     MediaPickerColors? colors,
+    bool? showSelectionLimitMessage,
+    String Function(int max)? selectionLimitMessage,
+    Widget Function(BuildContext context, int max)? selectionLimitNoticeBuilder,
     VoidCallback? onSelectionLimitReached,
     VoidCallback? onPermissionDenied,
     VoidCallback? onFocused,
+    void Function(List<PickedMediaAsset>)? onAssetsUnavailable,
   }) {
     return MediaPickerConfig(
       layoutStyle: layoutStyle ?? this.layoutStyle,
@@ -465,6 +545,8 @@ class MediaPickerConfig {
       mediaFilter: mediaFilter ?? this.mediaFilter,
       initialSelection: initialSelection ?? this.initialSelection,
       maxSelection: maxSelection ?? this.maxSelection,
+      externalSelectedCount:
+          externalSelectedCount ?? this.externalSelectedCount,
       pageSize: pageSize ?? this.pageSize,
       thumbnailSize: thumbnailSize ?? this.thumbnailSize,
       enablePreview: enablePreview ?? this.enablePreview,
@@ -478,16 +560,28 @@ class MediaPickerConfig {
       confirmTextStyle: confirmTextStyle ?? this.confirmTextStyle,
       emptyText: emptyText ?? this.emptyText,
       emptyTextStyle: emptyTextStyle ?? this.emptyTextStyle,
+      errorText: errorText ?? this.errorText,
+      retryLabel: retryLabel ?? this.retryLabel,
+      photoLabel: photoLabel ?? this.photoLabel,
+      videoLabel: videoLabel ?? this.videoLabel,
+      unknownAlbumLabel: unknownAlbumLabel ?? this.unknownAlbumLabel,
       confirmLabel: confirmLabel ?? this.confirmLabel,
       confirmLabelBuilder: confirmLabelBuilder ?? this.confirmLabelBuilder,
       selectionBadgeSize: selectionBadgeSize ?? this.selectionBadgeSize,
       confirmButtonHeight: confirmButtonHeight ?? this.confirmButtonHeight,
       confirmButtonRadius: confirmButtonRadius ?? this.confirmButtonRadius,
       colors: colors ?? this.colors,
+      showSelectionLimitMessage:
+          showSelectionLimitMessage ?? this.showSelectionLimitMessage,
+      selectionLimitMessage:
+          selectionLimitMessage ?? this.selectionLimitMessage,
+      selectionLimitNoticeBuilder:
+          selectionLimitNoticeBuilder ?? this.selectionLimitNoticeBuilder,
       onSelectionLimitReached:
           onSelectionLimitReached ?? this.onSelectionLimitReached,
       onPermissionDenied: onPermissionDenied ?? this.onPermissionDenied,
       onFocused: onFocused ?? this.onFocused,
+      onAssetsUnavailable: onAssetsUnavailable ?? this.onAssetsUnavailable,
     );
   }
 }

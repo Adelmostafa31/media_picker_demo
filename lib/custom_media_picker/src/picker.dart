@@ -1,5 +1,9 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
+import 'camera/camera_config.dart';
+import 'camera/camera_page.dart';
+import 'camera/captured_media.dart';
 import 'picker_body.dart';
 import 'picker_channel.dart';
 import 'picker_config.dart';
@@ -21,8 +25,8 @@ class CustomMediaPicker {
     BuildContext context, {
     MediaPickerConfig config = const MediaPickerConfig(),
   }) async {
-    final status = await MediaPickerChannel.requestPermission();
-    if (status == 'denied') {
+    final status = await MediaPickerChannel.requestPermissionStatus();
+    if (!status.hasAccess) {
       config.onPermissionDenied?.call();
       return null;
     }
@@ -32,10 +36,10 @@ class CustomMediaPicker {
     if (config.layoutStyle == LayoutStyle.fullScreen) {
       assets = await Navigator.of(context, rootNavigator: true)
           .push<List<PickedMediaAsset>>(
-        MaterialPageRoute(
-          builder: (_) => FullScreenPickerPage(config: config),
-        ),
-      );
+            MaterialPageRoute(
+              builder: (_) => FullScreenPickerPage(config: config),
+            ),
+          );
     } else {
       assets = await showModalBottomSheet<List<PickedMediaAsset>>(
         context: context,
@@ -52,6 +56,26 @@ class CustomMediaPicker {
       config.onFocused?.call();
     }
     return assets;
+  }
+
+  /// Opens the camera full screen and returns the photo or video the user
+  /// accepted, or null if they closed it. Camera (and microphone, for video)
+  /// permission is requested by the camera itself.
+  ///
+  /// ```dart
+  /// final media = await CustomMediaPicker.capture(context,
+  ///   config: CameraConfig(maxVideoDuration: Duration(seconds: 30)));
+  /// ```
+  static Future<CapturedMedia?> capture(
+    BuildContext context, {
+    CameraConfig config = const CameraConfig(),
+  }) {
+    return Navigator.of(context, rootNavigator: true).push<CapturedMedia>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => CameraCapturePage(config: config),
+      ),
+    );
   }
 }
 
@@ -102,7 +126,8 @@ class FullScreenPickerPage extends StatelessWidget {
         backgroundColor: c.appBar,
         elevation: 0,
         automaticallyImplyLeading: false,
-        leading: config.customLeading ??
+        leading:
+            config.customLeading ??
             IconButton(
               icon: Icon(
                 config.fullScreenLeading == FullScreenLeading.close
@@ -114,7 +139,8 @@ class FullScreenPickerPage extends StatelessWidget {
             ),
         title: Text(
           config.title ?? 'Select media',
-          style: config.titleStyle ??
+          style:
+              config.titleStyle ??
               TextStyle(
                 color: c.title,
                 fontSize: 17,
@@ -122,9 +148,7 @@ class FullScreenPickerPage extends StatelessWidget {
               ),
         ),
       ),
-      body: SafeArea(
-        child: PickerBody(config: config, showHeader: false),
-      ),
+      body: SafeArea(child: PickerBody(config: config, showHeader: false)),
     );
   }
 }

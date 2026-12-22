@@ -1,6 +1,10 @@
 import 'dart:io';
 
 import 'package:custom_media_picker/custom_media_picker.dart';
+
+import 'camera_demo.dart';
+
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
 void main() => runApp(const MyApp());
@@ -78,6 +82,9 @@ class _DemoHomePageState extends State<DemoHomePage> {
 
   List<PickedMediaAsset> _picked = [];
 
+  /// Camera captures; they count toward the same max as gallery picks.
+  final List<CapturedMedia> _captures = [];
+
   /// Asks for photo/video access before opening the picker.
   ///
   /// The system dialog can only be raised while the status is still
@@ -85,10 +92,13 @@ class _DemoHomePageState extends State<DemoHomePage> {
   /// Android stops prompting after two refusals, so the only way back is the
   /// app's own page in Settings.
   Future<bool> _ensureMediaAccess() async {
-    var status = await MediaPickerChannel.checkPermission();
-    if (status == 'granted' || status == 'limited') return true;
+    var status = await MediaPickerChannel.checkPermissionStatus();
+    if (status.hasAccess) return true;
 
-    if (status == 'notDetermined') {
+    // Android re-shows the dialog after one refusal (`denied`); only
+    // `permanentlyDenied` (iOS after any refusal) needs Settings.
+    if (status == MediaPermissionStatus.notDetermined ||
+        status == MediaPermissionStatus.denied) {
       if (!mounted) return false;
       final proceed = await showDialog<bool>(
         context: context,
@@ -113,8 +123,14 @@ class _DemoHomePageState extends State<DemoHomePage> {
       );
       if (proceed != true) return false;
 
-      status = await MediaPickerChannel.requestPermission();
-      if (status == 'granted' || status == 'limited') return true;
+      status = await MediaPickerChannel.requestPermissionStatus();
+      if (status.hasAccess) return true;
+      if (status != MediaPermissionStatus.permanentlyDenied) return false;
+    } else {
+      // Android can't tell "refused for good" from "reset in Settings" before
+      // asking. Asking is free: with no dialog left it returns at once.
+      status = await MediaPickerChannel.requestPermissionStatus();
+      if (status.hasAccess) return true;
     }
 
     if (!mounted) return false;
@@ -154,19 +170,30 @@ class _DemoHomePageState extends State<DemoHomePage> {
       mediaFilter: _filter,
       fullScreenLeading: _leading,
       maxSelection: _maxSelection,
+      externalSelectedCount: _captures.length,
       gridCrossAxisCount: _gridColumns,
       enableSort: _enableSort,
       colors: colorsFor(_theme),
       title: 'Select media',
       confirmLabelBuilder: (n) => 'Send ($n)',
-      onSelectionLimitReached: () {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Max $_maxSelection items'),
-            duration: const Duration(seconds: 1),
+      // Shown inside the picker; a SnackBar here would sit under the sheet.
+      // Use selectionLimitMessage for text only, or a builder for your own
+      // widget:
+      selectionLimitNoticeBuilder: (context, max) => Padding(
+        padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 0),
+        child: Material(
+          color: Colors.orange.shade700,
+          borderRadius: BorderRadius.circular(8),
+          child: ListTile(
+            dense: true,
+            leading: const Icon(Icons.info_outline, color: Colors.white),
+            title: Text(
+              'Max $max items',
+              style: const TextStyle(color: Colors.white),
+            ),
           ),
-        );
-      },
+        ),
+      ),
       onPermissionDenied: () {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -324,6 +351,14 @@ class _DemoHomePageState extends State<DemoHomePage> {
               minimumSize: const Size.fromHeight(52),
             ),
           ),
+          _section('Camera'),
+          CameraDemoSection(
+            maxSelection: _maxSelection,
+            pickedCount: _picked.length,
+            captures: _captures,
+            onCaptured: (m) => setState(() => _captures.add(m)),
+            onClear: () => setState(_captures.clear),
+          ),
           const SizedBox(height: 24),
           if (_picked.isNotEmpty) ...[
             _section('Picked (${_picked.length}) — in selection order'),
@@ -336,10 +371,8 @@ class _DemoHomePageState extends State<DemoHomePage> {
                 mainAxisSpacing: 4,
               ),
               itemCount: _picked.length,
-              itemBuilder: (context, i) => _ResultTile(
-                asset: _picked[i],
-                index: i + 1,
-              ),
+              itemBuilder: (context, i) =>
+                  _ResultTile(asset: _picked[i], index: i + 1),
             ),
           ],
           const SizedBox(height: 40),
@@ -354,10 +387,7 @@ Widget _section(String label) {
     padding: const EdgeInsets.only(top: 16, bottom: 8),
     child: Text(
       label,
-      style: const TextStyle(
-        fontWeight: FontWeight.w600,
-        fontSize: 16,
-      ),
+      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
     ),
   );
 }
@@ -382,7 +412,15 @@ class _ResultTile extends StatelessWidget {
       child: Stack(
         children: [
           Positioned.fill(
-            child: hasFile
+            // Image.file can't decode a video; use the native thumbnail.
+            child: asset.isVideo
+                ? PickerAssetThumbnail(
+                    assetId: asset.id,
+                    assetType: asset.typeString,
+                    size: 256,
+                    placeholderColor: Colors.grey,
+                  )
+                : hasFile
                 ? Image.file(file, fit: BoxFit.cover)
                 : const ColoredBox(color: Colors.grey),
           ),
