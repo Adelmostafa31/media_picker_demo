@@ -3,7 +3,7 @@ description: Pick images and videos from the gallery and capture photos or video
 homepage: https://github.com/Adelmostafa31/media_picker_demo
 repository: https://github.com/Adelmostafa31/media_picker_demo
 issue_tracker: https://github.com/Adelmostafa31/media_picker_demo/issues
-version: 0.2.0
+version: 0.2.1
 
 environment:
   sdk: ^3.14.0

@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'custom_media_picker'
-  s.version          = '0.2.0'
+  s.version          = '0.2.1'
   s.summary          = 'Native PhotoKit side of the custom_media_picker Flutter plugin.'
   s.description      = <<-DESC
 Pick images and videos from the device gallery with a custom Flutter UI.

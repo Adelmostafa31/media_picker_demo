@@ -1,3 +1,12 @@
+## 0.2.1
+
+* Camera: captures are saved upright in portrait even when the phone is held
+  sideways. New `CameraConfig.forcePortrait` (default `true`); set it to
+  `false` to follow the device rotation, as in 0.2.0.
+* Android: the `custom_media_picker` method channel answers `getSdkInt` with
+  the device's API level, for apps that used it through a pasted 0.1.x
+  handler.
+
 ## 0.2.0
 
 **Upgrading from 0.1.x** — existing code keeps compiling and working:
@@ -50,8 +59,6 @@
   pinch-to-zoom, tap-to-focus, review screen, max video length) and returns a
   `CapturedMedia`. Every part of its UI can be replaced through builders that
   receive `CameraControls`; colors and labels are configurable.
-* Captures are saved upright in portrait even when the phone is held
-  sideways (`CameraConfig.forcePortrait`, on by default).
 * `CameraConfig.saveToGallery` / `galleryAlbum` and
   `MediaPickerChannel.saveToGallery` add a file to the device gallery.
 * `CameraConfig.maxSelection` / `selectedCount` refuse captures once a shared

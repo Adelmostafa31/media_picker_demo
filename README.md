@@ -37,7 +37,7 @@ or add it directly to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  custom_media_picker: ^0.2.0
+  custom_media_picker: ^0.2.1
 ```
 
 Requires Flutter 3.50+ (Dart 3.14+).
@@ -207,6 +207,13 @@ if (media != null) {
 Built in: photo and video modes, hold-to-record, self-timer, flash
 (off/auto/on/torch), front/back switch, pinch-to-zoom, tap-to-focus, a
 retake/use review screen, and silent video when the microphone is denied.
+
+Captures are saved upright in portrait even when the phone is held sideways.
+Set `forcePortrait: false` to follow the device rotation instead:
+
+```dart
+CameraConfig(forcePortrait: false) // landscape shots stay landscape
+```
 
 ### Fully custom UI
 
