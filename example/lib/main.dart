@@ -188,7 +188,7 @@ class _DemoHomePageState extends State<DemoHomePage> {
             dense: true,
             leading: const Icon(Icons.info_outline, color: Colors.white),
             title: Text(
-              'Max $max items',
+              max == 1 ? 'Max 1 item' : 'Max $max items',
               style: const TextStyle(color: Colors.white),
             ),
           ),

@@ -30,6 +30,10 @@ class CameraSession extends ChangeNotifier implements CameraControls {
   @override
   final CameraConfig config;
 
+  /// How long [stopRecording] waits for the platform before giving up.
+  @visibleForTesting
+  static Duration stopTimeout = const Duration(seconds: 5);
+
   /// Swapped in tests to control the recording clock.
   @visibleForTesting
   static Stopwatch Function() newStopwatch = Stopwatch.new;
@@ -121,7 +125,9 @@ class CameraSession extends ChangeNotifier implements CameraControls {
         return;
       }
       await _open(_cameraFor(_lens));
-    } on CameraException catch (e) {
+    } catch (e) {
+      // Not only CameraException: plugins also throw PlatformException and
+      // StateError. Anything left uncaught would keep the spinner forever.
       _fail(e);
     } finally {
       _starting = false;
@@ -141,7 +147,7 @@ class CameraSession extends ChangeNotifier implements CameraControls {
   Future<void> _open(CameraDescription description) async {
     final old = _controller;
     _controller = null;
-    await old?.dispose();
+    await _release(old);
     final controller = CameraController(
       description,
       _preset(config.resolution),
@@ -150,7 +156,9 @@ class CameraSession extends ChangeNotifier implements CameraControls {
     try {
       await controller.initialize();
     } on CameraException catch (e) {
-      await controller.dispose();
+      // Releasing a controller that never initialized throws on CameraX
+      // (releaseFlutterSurfaceTexture); that must not stop the retry below.
+      await _release(controller);
       // No microphone: keep the camera, record silent video.
       if (_isAudioDenial(e) && !_audioDenied) {
         _audioDenied = true;
@@ -159,7 +167,7 @@ class CameraSession extends ChangeNotifier implements CameraControls {
       rethrow;
     }
     if (_disposed) {
-      await controller.dispose();
+      await _release(controller);
       return;
     }
     _controller = controller;
@@ -185,28 +193,49 @@ class CameraSession extends ChangeNotifier implements CameraControls {
     _changed();
   }
 
+  Future<void>? _pausing;
+
+  /// A [pause] is still finishing (e.g. stopping a recording).
+  bool get isPausing => _pausing != null;
+
   /// Releases the camera (app in background). [start] opens it again.
-  Future<void> pause() async {
+  ///
+  /// Calls made while a pause is running share it. Without that, the second
+  /// lifecycle event (`inactive` then `paused`) would dispose the controller
+  /// in the middle of stopping a recording and lose the clip.
+  Future<void> pause() =>
+      _pausing ??= _pause().whenComplete(() => _pausing = null);
+
+  Future<void> _pause() async {
     if (_recording) await stopRecording();
     final c = _controller;
     _controller = null;
     phase = CameraPhase.starting;
     _changed();
-    await c?.dispose();
+    await _release(c);
+  }
+
+  /// Disposes [c], ignoring errors: a broken controller is still gone.
+  static Future<void> _release(CameraController? c) async {
+    try {
+      await c?.dispose();
+    } catch (_) {
+      // Nothing to recover: the controller is unusable either way.
+    }
   }
 
   @override
   void dispose() {
     _disposed = true;
     _ticker?.cancel();
-    _controller?.dispose();
+    _release(_controller);
     _controller = null;
     super.dispose();
   }
 
-  void _fail(CameraException e) {
+  void _fail(Object e) {
     lastError = e;
-    if (_isCameraDenial(e)) {
+    if (e is CameraException && _isCameraDenial(e)) {
       phase = CameraPhase.permissionDenied;
       config.onPermissionDenied?.call();
     } else {
@@ -266,7 +295,7 @@ class CameraSession extends ChangeNotifier implements CameraControls {
       if (!await _runCountdown()) return;
       final file = await c.takePicture();
       onCaptured(CapturedMedia(path: file.path, type: PickedMediaType.image));
-    } on CameraException catch (e) {
+    } catch (e) {
       config.onError?.call(e);
     } finally {
       _busy = false;
@@ -296,7 +325,7 @@ class CameraSession extends ChangeNotifier implements CameraControls {
           _changed();
         }
       });
-    } on CameraException catch (e) {
+    } catch (e) {
       config.onError?.call(e);
     } finally {
       _busy = false;
@@ -314,8 +343,9 @@ class CameraSession extends ChangeNotifier implements CameraControls {
     _recording = false;
     _busy = true;
     _changed();
+    var stuck = false;
     try {
-      final file = await c.stopVideoRecording();
+      final file = await c.stopVideoRecording().timeout(stopTimeout);
       onCaptured(
         CapturedMedia(
           path: file.path,
@@ -323,13 +353,28 @@ class CameraSession extends ChangeNotifier implements CameraControls {
           duration: length,
         ),
       );
-    } on CameraException catch (e) {
+    } catch (e) {
+      // No answer: the controller still thinks it is recording and would
+      // refuse the next start. Only a fresh one recovers.
+      stuck = e is TimeoutException;
       config.onError?.call(e);
     } finally {
       _busy = false;
       _elapsed = Duration.zero;
       _changed();
     }
+    // A pause releases the controller anyway and start() runs on resume.
+    if (stuck && !_disposed && _pausing == null) await _reopen();
+  }
+
+  /// Replaces the current controller with a fresh one on the same lens.
+  Future<void> _reopen() async {
+    final c = _controller;
+    _controller = null;
+    phase = CameraPhase.starting;
+    _changed();
+    await _release(c);
+    await start();
   }
 
   @override
@@ -340,7 +385,7 @@ class CameraSession extends ChangeNotifier implements CameraControls {
     _changed();
     try {
       await _open(_cameraFor(next));
-    } on CameraException catch (e) {
+    } catch (e) {
       _fail(e);
     } finally {
       _busy = false;
@@ -380,13 +425,14 @@ class CameraSession extends ChangeNotifier implements CameraControls {
 
   @override
   void setMode(CaptureMode mode) {
-    if (_recording || !config.effectiveModes.contains(mode)) return;
+    if (_recording || _busy || !config.effectiveModes.contains(mode)) return;
     _mode = mode;
     _changed();
   }
 
   @override
   void setTimer(int seconds) {
+    if (_busy || _recording) return;
     _timerSeconds = seconds < 0 ? 0 : seconds;
     _changed();
   }

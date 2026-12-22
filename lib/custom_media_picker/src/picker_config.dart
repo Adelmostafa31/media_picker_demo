@@ -443,7 +443,9 @@ class MediaPickerConfig {
   /// The selection-limit notice text for this config.
   String selectionLimitText() =>
       selectionLimitMessage?.call(maxSelection) ??
-      'You can select up to $maxSelection items';
+      (maxSelection == 1
+          ? 'You can select only 1 item'
+          : 'You can select up to $maxSelection items');
 
   MediaPickerConfig copyWith({
     LayoutStyle? layoutStyle,

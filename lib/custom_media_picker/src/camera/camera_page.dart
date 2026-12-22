@@ -35,6 +35,7 @@ class _CameraCapturePageState extends State<CameraCapturePage>
   bool _saving = false;
   bool _limitNotice = false;
   bool _wentToSettings = false;
+  bool _handedOver = false;
   Timer? _limitTimer;
 
   CameraConfig get config => widget.config;
@@ -48,6 +49,13 @@ class _CameraCapturePageState extends State<CameraCapturePage>
 
   @override
   void dispose() {
+    // Left without Use (system Back, Close, route removed): the file the
+    // user was reviewing is not theirs to clean up.
+    final review = _review;
+    // While saving, the gallery copy may still be reading it.
+    if (review != null && !_handedOver && !_saving) {
+      CameraSession.discard(review);
+    }
     _limitTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _session.dispose();
@@ -60,10 +68,22 @@ class _CameraCapturePageState extends State<CameraCapturePage>
     final s = _session;
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused) {
-      if (s.controller != null) s.pause();
+      if (s.controller != null || s.isPausing) s.pause();
       return;
     }
-    if (state != AppLifecycleState.resumed || _review != null) return;
+    if (state != AppLifecycleState.resumed) return;
+    // Back before the pause finished (e.g. a recording still stopping):
+    // decide once it has, or the camera stays closed.
+    if (s.isPausing) {
+      s.pause().then((_) {
+        final now = WidgetsBinding.instance.lifecycleState;
+        if (mounted && now == AppLifecycleState.resumed) {
+          didChangeAppLifecycleState(now!);
+        }
+      });
+      return;
+    }
+    if (_review != null) return;
     if (s.isStarting || s.controller != null) return;
     switch (s.phase) {
       case CameraPhase.starting:
@@ -136,14 +156,12 @@ class _CameraCapturePageState extends State<CameraCapturePage>
       if (!mounted) return;
       setState(() => _saving = false);
     }
+    _handedOver = true;
     Navigator.of(context).pop(result);
   }
 
-  void _close() {
-    final media = _review;
-    if (media != null) CameraSession.discard(media);
-    Navigator.of(context).pop();
-  }
+  // dispose() deletes the file under review.
+  void _close() => Navigator.of(context).pop();
 
   @override
   Widget build(BuildContext context) {
@@ -233,9 +251,7 @@ class _CameraCapturePageState extends State<CameraCapturePage>
         );
       case CameraPhase.starting:
         return config.loadingBuilder?.call(context) ??
-            Center(
-              child: CircularProgressIndicator(color: config.colors.accent),
-            );
+            CameraLoadingView(config: config, onClose: _close);
       case CameraPhase.ready:
         return _buildCamera(context);
     }
