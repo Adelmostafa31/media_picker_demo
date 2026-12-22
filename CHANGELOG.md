@@ -1,3 +1,23 @@
+## 0.2.2
+
+Camera fixes from a manual QA pass on Android.
+
+* The camera no longer stays on the spinner forever when the microphone is
+  permanently denied. It opens and records silent video. Any error while
+  opening now shows the error view (and reaches `onError`) instead of an
+  endless spinner, and the opening spinner has a close button.
+* Going to the background while recording no longer loses the clip. The
+  review screen shows it on return. If the platform never answers the stop,
+  the camera reopens after 5 s instead of leaving the shutter dead.
+* System Back on the review screen deletes the capture the user didn't
+  accept, as Close and Retake already did.
+* PHOTO/VIDEO and the timer are locked during a self-timer countdown, so the
+  capture always matches the mode on screen.
+* Right-to-left layouts: the recording time reads `00:01 / 00:15` instead of
+  `00:15 / 00:01`.
+* The default selection-limit text says "You can select only 1 item" for a
+  limit of 1, not "1 items".
+
 ## 0.2.1
 
 * Camera: captures are saved upright in portrait even when the phone is held

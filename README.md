@@ -37,7 +37,7 @@ or add it directly to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  custom_media_picker: ^0.2.1
+  custom_media_picker: ^0.2.2
 ```
 
 Requires Flutter 3.50+ (Dart 3.14+).
